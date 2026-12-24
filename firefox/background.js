@@ -1,76 +1,42 @@
-// Track CSS injection state per tab
-const tabStates = new Map();
-
 // Handle extension icon clicks
 browser.browserAction.onClicked.addListener(async (tab) => {
   try {
-    // Inject script to check if this is a Plex page
     const results = await browser.tabs.executeScript(tab.id, {
       code: `
         (function() {
-          // Check if this is a Plex page by looking for Plex-specific elements and URLs
-          const hostname = window.location.hostname.toLowerCase();
-          const pathname = window.location.pathname;
-          
-          // Official Plex URLs
-          if (hostname.includes('plex.tv') || hostname.includes('plex.direct')) {
-            return true;
+          // Check if the Plex player is on this page
+          if (!document.querySelector("div[class^='Player-fullPlayerContainer-'] video")) {
+            // Collect basic info for bug reports
+            const classes = [];
+            for (let el = document.querySelector('video'); el; el = el.parentElement) {
+              if (el.className) classes.push(el.className);
+            }
+            const log = [
+              'Fill Screen for Plex ' + browser.runtime.getManifest().version,
+              'path: ' + window.location.pathname,
+              'videos: ' + document.querySelectorAll('video').length,
+              'classes: ' + (classes.join(' < ') || 'none'),
+              navigator.userAgent
+            ].join(' | ');
+            prompt('No Plex player found. Play a video first, then click the extension again. If it still does not work, copy this log into a bug report:', log);
+            return null;
           }
-          
-          // Local Plex installations (localhost, 127.0.0.1, local IPs)
-          if (hostname === 'localhost' || 
-              hostname === '127.0.0.1' || 
-              hostname.match(/^192\\.168\\.\\d+\\.\\d+$/) ||
-              hostname.match(/^10\\.\\d+\\.\\d+\\.\\d+$/) ||
-              hostname.match(/^172\\.(1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+$/)) {
-            
-            // Check for Plex-specific indicators
-            const plexIndicators = [
-              // Check for Plex in title
-              document.title.toLowerCase().includes('plex'),
-              // Check for Plex-specific meta tags
-              !!document.querySelector('meta[name="apple-mobile-web-app-title"][content*="Plex"]'),
-              // Check for Plex-specific elements
-              !!document.querySelector('[class*="plex"], [id*="plex"]'),
-              // Check for Plex web client specific elements
-              !!document.querySelector('div[class*="application"], div[class*="App"]') && 
-                document.body.innerHTML.includes('web-client'),
-              // Check URL path for Plex patterns
-              pathname.includes('/web/') || pathname === '/' || pathname.includes('/desktop')
-            ];
-            
-            return plexIndicators.some(indicator => indicator);
-          }
-          
-          return false;
+
+          // Toggle state is kept on the page, so it resets on reload
+          window.fillScreen = !window.fillScreen;
+          return window.fillScreen;
         })();
       `
     });
     
-    const isPlex = results && results[0];
+    const enabled = results[0];
     
-    if (isPlex) {
-      const currentState = tabStates.get(tab.id) || false;
-      
-      if (currentState) {
-        // Remove CSS
-        await browser.tabs.removeCSS(tab.id, { file: "style.css" });
-        tabStates.set(tab.id, false);
-      } else {
-        // Insert CSS
-        await browser.tabs.insertCSS(tab.id, { file: "style.css" });
-        tabStates.set(tab.id, true);
-      }
-    } else {
-      // Not a Plex page - just log it, no notifications needed
-      console.log("This extension only works on Plex pages (app.plex.tv, localhost, local IPs, etc.)");
+    if (enabled === true) {
+      await browser.tabs.insertCSS(tab.id, { file: "style.css" });
+    } else if (enabled === false) {
+      await browser.tabs.removeCSS(tab.id, { file: "style.css" });
     }
   } catch (error) {
     console.error("Extension error:", error);
   }
-});
-
-// Clean up tab state when tab is closed
-browser.tabs.onRemoved.addListener((tabId) => {
-  tabStates.delete(tabId);
 });
